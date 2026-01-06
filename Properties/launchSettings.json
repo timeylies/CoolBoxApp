@@ -1,0 +1,8 @@
+{
+  "profiles": {
+    "CoolBoxApp": {
+      "commandName": "Executable",
+      "executablePath": "D:\\Visual-Studio-Projects\\CoolBoxTest\\bin\\Release\\net8.0-windows\\CoolBoxApp.exe"
+    }
+  }
+}
