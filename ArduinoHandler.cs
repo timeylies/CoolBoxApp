@@ -4,6 +4,7 @@ using System.IO;
 using System.IO.Ports;
 using System.Management;
 using System.Text;
+using System.Windows.Media.Media3D;
 
 namespace CoolBoxApp
 {
@@ -136,7 +137,7 @@ namespace CoolBoxApp
                 int toRead = 0;
                 try
                 {
-                    toRead = sp.BytesToRead;
+                    toRead = sp.BytesToRead; //not very good but ok
                 }
                 catch (ObjectDisposedException) { return; }
                 catch (InvalidOperationException) { return; }
@@ -202,6 +203,11 @@ namespace CoolBoxApp
                             case (byte)Commands.Cmds.actionUpdate:
                                 int btnIndex = data.Length > 2 ? data[2] : -1;
                                 _ = HandleActionAsync(btnIndex);
+                                break;
+                            case (byte)Commands.Cmds.disconnect:
+                                _ui?.Post("Arduino Requested Disconnect");
+                                _logger.LogInformation("Arduino Requested Disconnected");
+                                disconnect();
                                 break;
                         }
                     }
@@ -339,6 +345,7 @@ namespace CoolBoxApp
                 _serialPort.PortName = comPort;
                 try
                 {
+                    _serialPort.DtrEnable = false;
                     _serialPort.Open();
                 }
                 catch (Exception ex)

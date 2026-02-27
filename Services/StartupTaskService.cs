@@ -20,7 +20,7 @@ namespace CoolBoxApp.Services
             }
             catch (Exception ex)
             {
-                //MessageBox.Show($"Error: {ex.Message}");
+                MessageBox.Show($"Error: {ex.Message}");
             }
         }
 
@@ -121,11 +121,11 @@ namespace CoolBoxApp.Services
             }
             catch (UnauthorizedAccessException ex)
             {
-                //MessageBox.Show($"Permission denied. Could not delete the shortcut. You might need administrator privileges. Details: {ex.Message}", "Permission Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show($"Permission denied. Could not delete the shortcut. You might need administrator privileges. Details: {ex.Message}", "Permission Error");
             }
             catch (Exception ex)
             {
-                //MessageBox.Show($"An error occurred: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show($"An error occurred: {ex.Message}", "Error");
             }
         }
 

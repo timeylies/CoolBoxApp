@@ -131,10 +131,10 @@ namespace CoolBoxApp.ViewModels
             bool connected = _arduino.toggleConnection();
             _store.UpdateConnectButtonText(connected ? "Disconnect" : "Connect");
         }
-
+        int maxPageNumber = 9;
         private void OnAddAction()
         {
-            if (Entries.Count < 9)
+            if (Entries.Count < maxPageNumber * 3)
             {
                 _dialogService.ShowActionEdit(-1);
                 _arduino.update();
