@@ -83,6 +83,17 @@ namespace CoolBoxApp.ViewModels
             }
         }
 
+        public bool VuMeterEnabled
+        {
+            get => _settings.VuMeterEnabled;
+            set
+            {
+                if (_settings.VuMeterEnabled == value) return;
+                _settings.VuMeterEnabled = value;
+                OnPropertyChanged();
+            }
+        }
+
         public ICommand SaveCommand { get; }
         public ICommand CancelCommand { get; }
         public ICommand BrowseCommand { get; }
@@ -96,6 +107,7 @@ namespace CoolBoxApp.ViewModels
             OnPropertyChanged(nameof(StartMinimized));
             OnPropertyChanged(nameof(StartupConfigEnabled));
             OnPropertyChanged(nameof(StartupConfigPath));
+            OnPropertyChanged(nameof(VuMeterEnabled));
         }
 
         private async Task SaveAsync()

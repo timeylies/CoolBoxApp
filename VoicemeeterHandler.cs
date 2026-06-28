@@ -141,6 +141,33 @@ namespace CoolBoxApp
             return Task.Run(() => RunActionAsync(index)).GetAwaiter().GetResult();
         }
 
+        // post-mute input levels (type 2) for Strip[0]; channel indices are global
+        // across all strips, so 0/1 only correspond to Strip[0] L/R if Strip[0] is the
+        // first strip and is configured as a stereo (2-channel) input in Voicemeeter.
+        // If your mic input is mono, channel 1 will read silence/garbage - adjust if so.
+        private const int VuLevelType = 2;
+        private const int MicChannelLeft = 0;
+        private const int MicChannelRight = 1;
+
+        public bool TryGetMicLevels(out float left, out float right)
+        {
+            left = 0f;
+            right = 0f;
+            if (!_initialized || _vmrApi == null) return false;
+
+            try
+            {
+                int statusL = _vmrApi.GetLevel(VuLevelType, MicChannelLeft, out left);
+                int statusR = _vmrApi.GetLevel(VuLevelType, MicChannelRight, out right);
+                return statusL == 0 && statusR == 0;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "TryGetMicLevels error");
+                return false;
+            }
+        }
+
         public void Dispose()
         {
             try

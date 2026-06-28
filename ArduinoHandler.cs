@@ -4,6 +4,7 @@ using System.IO;
 using System.IO.Ports;
 using System.Management;
 using System.Text;
+using System.Threading.Channels;
 using System.Windows.Media.Media3D;
 
 namespace CoolBoxApp
@@ -16,6 +17,7 @@ namespace CoolBoxApp
             disconnect = 0x01,
             acknowledge = 0x02,
             actionUpdate = 0x03,
+            vuUpdate = 0x04,
         };
 
         public byte header = 0xCB;
@@ -68,6 +70,13 @@ namespace CoolBoxApp
             return packet.Concat(new byte[] { crc, endMarker }).ToArray();
         }
 
+        public byte[] VuUpdateCommand(byte left, byte right)
+        {
+            byte[] packet = new byte[] { header, (byte)Cmds.vuUpdate, left, right };
+            byte crc = Calc_CRC_8(packet);
+            return new byte[] { header, (byte)Cmds.vuUpdate, left, right, crc, endMarker };
+        }
+
         public byte Calc_CRC_8(byte[] DataArray)
         {
             int i;
@@ -88,18 +97,19 @@ namespace CoolBoxApp
         private readonly Commands _commands;
         private readonly VoicemeeterHandler _voicemeeterHandler;
         private readonly IActionsStore _store;
+        private readonly Services.ISettingsService _settingsService;
         private readonly object _writeLock = new object();
 
         private readonly ILogger<ArduinoHandler> _logger;
         private readonly IUiLogger? _ui;
 
-        private bool _isReady = false;
-        private bool _isAcknowledged = false;
+        private volatile bool _isReady = false;
+        private volatile bool _isAcknowledged = false;
 
         private CancellationTokenSource? _cts;
         private volatile bool _disposed;
 
-        public ArduinoHandler(VoicemeeterHandler handler, ILogger<ArduinoHandler> logger, IUiLogger? uiLogger, IActionsStore store)
+        public ArduinoHandler(VoicemeeterHandler handler, ILogger<ArduinoHandler> logger, IUiLogger? uiLogger, IActionsStore store, Services.ISettingsService settingsService)
         {
             _commands = new Commands();
             _serialPort = new SerialPort
@@ -107,6 +117,7 @@ namespace CoolBoxApp
                 BaudRate = 115200
             };
             _voicemeeterHandler = handler;
+            _settingsService = settingsService;
             _serialPort.DataReceived += DataReceivedHandler;
             _serialPort.ErrorReceived += SerialPort_ErrorReceived;
             _logger = logger;
@@ -125,7 +136,7 @@ namespace CoolBoxApp
             try { _ui?.Post(message); } catch { }
             _logger.LogInformation("{Message}", message);
         }
-
+        
         void DataReceivedHandler(object sender, SerialDataReceivedEventArgs e)
         {
             if (_disposed) return;
@@ -169,7 +180,8 @@ namespace CoolBoxApp
                 _logger.LogError(ex, "DataReceivedHandler error");
             }
         }
-
+        
+       
         private void processPacket(byte[] data)
         {
             try
@@ -193,6 +205,7 @@ namespace CoolBoxApp
                                     _logger.LogInformation("Arduino Responded to discovery");
                                     _isReady = true;
                                     update();
+                                    vuPollTask();
                                 }
                                 break;
 
@@ -306,6 +319,65 @@ namespace CoolBoxApp
             });
         }
 
+        // VU meter ballistics: jump up instantly (attack), fall smoothly over
+        // time (release), like a real VU meter, instead of snapping to 0 the
+        // instant the raw level does. Tune DecayPerSecond to taste - higher
+        // means it falls faster.
+        private const float DecayPerSecond = 1.5f;
+        private float _decayedMicLeft;
+        private float _decayedMicRight;
+
+        // fire-and-forget: no ack, no retry. If a frame is lost, the next one
+        // (100ms later) supersedes it, so reliability machinery isn't needed here.
+        private async void vuPollTask()
+        {
+            // checked once per connection rather than on every poll tick; toggling
+            // the setting takes effect on the next connect, not mid-session
+            var settings = await _settingsService.LoadAsync().ConfigureAwait(false);
+            if (!settings.VuMeterEnabled)
+            {
+                return;
+            }
+
+            var ct = _cts?.Token ?? CancellationToken.None;
+            _decayedMicLeft = 0f;
+            _decayedMicRight = 0f;
+            const int pollIntervalMs = 100;
+
+            await Task.Run(async () =>
+            {
+                while (_isReady && !_disposed && _serialPort.IsOpen && !ct.IsCancellationRequested)
+                {
+                    try
+                    {
+                        if (_voicemeeterHandler.TryGetMicLevels(out float left, out float right))
+                        {
+                            float decayStep = DecayPerSecond * (pollIntervalMs / 1000f);
+                            _decayedMicLeft = Math.Max(left, _decayedMicLeft - decayStep);
+                            _decayedMicRight = Math.Max(right, _decayedMicRight - decayStep);
+
+                            var payload = _commands.VuUpdateCommand(LevelToByte(_decayedMicLeft), LevelToByte(_decayedMicRight));
+                            lock (_writeLock)
+                            {
+                                if (!_disposed && _serialPort.IsOpen)
+                                    _serialPort.Write(payload, 0, payload.Length);
+                            }
+                        }
+                    }
+                    catch { }
+
+                    try { await Task.Delay(pollIntervalMs, ct); } catch (TaskCanceledException) { break; }
+                }
+            });
+        }
+
+        private static byte LevelToByte(float linearLevel)
+        {
+            // GetLevel returns a linear gain where ~1.0 is roughly 0dBFS; clamp and scale to 0-255
+            float clamped = Math.Clamp(linearLevel, 0f, 1f);
+            return (byte)Math.Round(clamped * 255f);
+        }
+
         public bool toggleConnection()
         {
             if (_serialPort.IsOpen)
@@ -383,6 +455,7 @@ namespace CoolBoxApp
                 }
 
                 try { _ui?.Post("Disconnected"); _logger.LogInformation("Disconnected from Arduino"); } catch { }
+                _cts?.Cancel();
                 _isReady = false;
                 return true;
             }
@@ -465,7 +538,12 @@ namespace CoolBoxApp
                     {
                         if (_serialPort.IsOpen)
                         {
-                            try { _serialPort.Write(_commands.DisconnectCommand(), 0, _commands.DisconnectCommand().Length); } catch { }
+                            try
+                            {
+                                var disc = _commands.DisconnectCommand();
+                                _serialPort.Write(disc, 0, disc.Length);
+                            }
+                            catch { }
                             try { _serialPort.Close(); } catch { }
                         }
                     }
